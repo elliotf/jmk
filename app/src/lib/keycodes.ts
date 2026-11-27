@@ -130,12 +130,29 @@ export const EXTRA_KEYS: KeyInfo[] = [
   ...[0x87, 0x88, 0x89, 0x8a, 0x8b, 0x90, 0x91, 0x85, 0x67].map((usage) => KEY_GROUPS.flatMap((g) => g.keys).find((key) => key.usage === usage)!),
 ]
 
-/** Consumer-page usages (media keys). */
+/**
+ * Consumer-page usages (media keys), from the USB HID Usage Tables 1.7, §15 Consumer Page (0x0C):
+ * https://www.usb.org/sites/default/files/hut1_7.pdf
+ */
 export const MEDIA_KEYS: KeyInfo[] = [
+  // §15.7 Transport Controls
   k(0xcd, '⏯', 'Play / Pause'), k(0xb5, '⏭', 'Next track'), k(0xb6, '⏮', 'Previous track'), k(0xb7, '⏹', 'Stop'),
-  k(0xe2, 'Mute'), k(0xe9, 'Vol+', 'Volume up'), k(0xea, 'Vol−', 'Volume down'), k(0x6f, 'Bri+', 'Brightness up'),
-  k(0x70, 'Bri−', 'Brightness down'), k(0x192, 'Calc', 'Calculator'), k(0x18a, 'Mail'), k(0x223, 'WWW', 'Browser home'),
-  k(0x224, 'Back', 'Browser back'), k(0x225, 'Fwd', 'Browser forward'), k(0x227, 'Refr', 'Browser refresh'),
+  k(0xb3, 'FF', 'Fast forward'), k(0xb4, 'REW', 'Rewind'),
+  // Both are in §15.7, and hosts do not all act on both. Stop/Eject is the one known to work on macOS and Linux.
+  k(0xcc, '⏏', 'Stop / Eject (0xCC)'), k(0xb8, 'Ej', 'Eject (0xB8)'),
+  // §15.9 Audio Controls
+  k(0xe2, 'Mute'), k(0xe9, 'Vol+', 'Volume up'), k(0xea, 'Vol−', 'Volume down'),
+  // §15.5 Display Controls
+  k(0x6f, 'Bri+', 'Brightness up'), k(0x70, 'Bri−', 'Brightness down'),
+  // §15.15 Application Launch Buttons
+  k(0x192, 'Calc', 'Calculator'), k(0x18a, 'Mail'), k(0x183, 'Plyr', 'Media player'),
+  k(0x194, 'PC', 'My Computer'), k(0x19f, 'CPnl', 'Control panel'), k(0x1cb, 'Asst', 'Assistant'),
+  // §15.16 Generic GUI Application Controls
+  k(0x223, 'WWW', 'Browser home'), k(0x224, 'Back', 'Browser back'), k(0x225, 'Fwd', 'Browser forward'),
+  k(0x227, 'Refr', 'Browser refresh'), k(0x226, 'Halt', 'Browser stop'), k(0x221, 'Srch', 'Search'),
+  k(0x22a, 'Fav', 'Browser bookmarks'), k(0x29f, 'Wins', 'Mission Control'),
+  // Not in the tables: macOS opens Launchpad for 0x2A0, which they name "AC Soft Key Left".
+  k(0x2a0, 'Apps', 'Launchpad (macOS)'),
 ]
 
 /** Mouse buttons and the keys that move the cursor or scroll. */
