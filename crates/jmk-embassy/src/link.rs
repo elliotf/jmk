@@ -8,7 +8,8 @@ use embassy_sync::pipe::Pipe;
 use embedded_io_async::{Read, Write};
 use jmk_device::Link;
 
-pub const BAUD: u32 = 115_200;
+/// match QMK's default for a two-wire split cable. Note that both halves must use the same value.
+pub const BAUD: u32 = 230_400;
 
 type Bytes = Pipe<NoopRawMutex, 256>;
 

@@ -24,7 +24,7 @@ unverified until the checklist at the end has been worked through.
   configured on the bus, otherwise over Bluetooth. When the route changes,
   everything is released on the one being left.
 - Wired split: the same serial link as on the RP2040, on any two free pins
-  (UARTE0, 115200 baud).
+  (UARTE0, 230400 baud).
 - A watchdog (10 s) that resets the chip if the main loop stops.
 
 ## What is not implemented

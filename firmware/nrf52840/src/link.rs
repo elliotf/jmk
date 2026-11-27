@@ -17,7 +17,7 @@ bind_interrupts!(struct Irqs {
     UARTE0 => buffered_uarte::InterruptHandler<UARTE0>;
 });
 
-const _: () = assert!(BAUD == 115_200);
+const _: () = assert!(BAUD == 230_400);
 
 pub fn supported(link: &LinkConfig) -> bool {
     match link {
@@ -57,7 +57,7 @@ pub async fn run(wiring: &Wiring, queues: &Queues) -> ! {
 fn open<'d>(link: &LinkConfig, bufs: &'d mut ([u8; 128], [u8; 128])) -> Option<BufferedUarte<'d>> {
     let LinkConfig::Uart { tx, rx } = *link else { return None };
     let mut config = uarte::Config::default();
-    config.baudrate = uarte::Baudrate::Baud115200;
+    config.baudrate = uarte::Baudrate::Baud230400;
     // SAFETY: see `run`; the UART opened before is gone, as it borrowed `bufs`.
     let uart = unsafe {
         BufferedUarte::new(
