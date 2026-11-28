@@ -758,6 +758,18 @@ impl<'a, P: Pins, F: NorFlash> Device<'a, P, F> {
                 self.mode = Mode::Holding(pin);
                 Ok(Response::Ok)
             }
+            Request::ScanI2c { sda, scl } => {
+                if !matches!(self.mode, Mode::Typing) {
+                    return Err(Error::Unsupported);
+                }
+                self.check_free([sda, scl].into_iter())?;
+                let hardware = &self.config.hardware;
+                if let Some(pin) = hardware.used_pins(&self.config.more_wiring).find(|pin| *pin == sda || *pin == scl) {
+                    return Err(Error::DuplicatePin(pin));
+                }
+                let found = crate::i2c::scan(&mut self.pins, sda, scl)?;
+                Ok(Response::I2cDevices(found))
+            }
             Request::GetLighting => Ok(Response::Lighting(self.config.lighting.clone())),
             Request::SetLighting(lighting) => {
                 validate(&self.config.hardware, &self.config.more_wiring, &lighting, self.config.indicators.pin, &self.pins)?;

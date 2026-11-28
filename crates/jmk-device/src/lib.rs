@@ -8,6 +8,7 @@
 mod config;
 mod cursor;
 mod device;
+mod i2c;
 mod lights;
 mod link;
 mod peer;

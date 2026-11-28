@@ -29,6 +29,7 @@ usage: jmk [--device <chip id>] <command>
   keys <layer> <usages>         set actions from position 0, HID usages in hex: 04,05
   probe <pins> [seconds]        report connections between pins (default 10 s)
   watch [seconds]               report key positions as they change (default 10 s)
+  i2c-scan <sda> <scl>          list I2C devices that answer on these two pins
   save                          write the configuration to flash
   factory-reset                 erase the saved configuration
   reboot                        restart the firmware
@@ -141,12 +142,37 @@ fn run(device: Option<&str>, args: &[&str]) -> Result<()> {
             keyboard.print_events(seconds(rest)?);
             keyboard.ok(Request::WatchKeys(false))
         }
+        ["i2c-scan", sda, scl] => {
+            let pin = |text: &str| text.parse::<Pin>().map_err(|_| format!("bad pin {text}"));
+            let request = Request::ScanI2c { sda: pin(sda)?, scl: pin(scl)? };
+            let found = match open()?.request(request)? {
+                Response::I2cDevices(found) => found,
+                Response::Error(error) => return Err(format!("the keyboard refused: {error:?}")),
+                _ => return unexpected(),
+            };
+            if found.is_empty() {
+                println!("no device answered");
+            }
+            for address in found {
+                println!("0x{address:02x}{}", known_device(address).map(|name| format!("  {name}")).unwrap_or_default());
+            }
+            Ok(())
+        }
         ["save"] => open()?.ok(Request::Save),
         ["factory-reset"] => open()?.ok(Request::FactoryReset),
         ["reboot"] => open()?.ok(Request::Reboot { bootloader: false }),
         ["bootloader"] => open()?.ok(Request::Reboot { bootloader: true }),
         ["flash", image] => flash(device, image),
         _ => Err(USAGE.into()),
+    }
+}
+
+/// Sensors JMK is meant to drive, by their I2C address.
+fn known_device(address: u8) -> Option<&'static str> {
+    match address {
+        0x2A => Some("Cirque Pinnacle trackpad"),
+        0x74 => Some("Azoteq IQS5xx trackpad (TPS43, TPS65)"),
+        _ => None,
     }
 }
 

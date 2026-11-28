@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 /// 11 combo options, more groups of switches and [`Request::SetDoubles`]; from 12 the
 /// halves of a split share what their lights show; 13 lights that show a state;
 /// 14 layers that are on while others are; 15 [`Request::SetScan`]; 16 [`Request::Peer`];
-/// 17 mouse keys.
-pub const PROTOCOL_VERSION: u16 = 17;
+/// 17 mouse keys; 18 [`Request::ScanI2c`].
+pub const PROTOCOL_VERSION: u16 = 18;
 
 /// What runs on the keyboard, as the app compares it with the firmware it
 /// carries to offer an update. Count it up with every change to the firmware
@@ -28,6 +28,8 @@ pub const MAX_COMBOS: usize = 16;
 pub const MAX_HOLD_TAP_PROFILES: usize = 4;
 pub const MAX_MATRIX_ROWS: usize = 16;
 pub const MAX_MATRIX_COLS: usize = 24;
+/// Addresses a [`Response::I2cDevices`] lists at most.
+pub const MAX_I2C_DEVICES: usize = 16;
 pub const MAX_DIRECT_PINS: usize = 64;
 /// Groups of switches a board can have besides its first one.
 pub const MAX_MORE_WIRING: usize = 7;
@@ -580,6 +582,13 @@ pub enum Request {
     /// both would stop it talking over the cable, and a restart into its
     /// bootloader, which only a USB cable reaches.
     Peer(Vec<u8, MAX_PEER_MESSAGE>),
+    /// Look for I2C devices on these two pins: answered with the 7-bit
+    /// addresses that acknowledge, from 0x08 to 0x77. To check how a sensor
+    /// is wired before it is set up. The pins must be free: not reserved,
+    /// not used by the wiring, the cable or the lights. Refused with
+    /// [`Error::Unsupported`] while wiring detection or [`Request::HoldLow`]
+    /// is on. Keys are not read for the tenth of a second or so it takes.
+    ScanI2c { sda: Pin, scl: Pin },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -609,6 +618,7 @@ pub enum Response {
     Indicators(Indicators),
     LayersWith(LayersWith),
     Scan(ScanConfig),
+    I2cDevices(Vec<u8, MAX_I2C_DEVICES>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -632,6 +642,9 @@ pub enum Error {
     /// The other half of a split is not heard over the cable, or did not
     /// answer in time.
     NotConnected,
+    /// A line that should rise when let go stays low: shorted to ground, or
+    /// a device holds it (an I2C clock held low for too long).
+    HeldLow(Pin),
 }
 
 /// Sent by the device without a request.

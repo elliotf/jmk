@@ -265,6 +265,8 @@ export type Request =
   | { SetScan: ScanConfig }
   /** A request for the other half of a split, in the bytes it takes over USB; its answer comes as a `Peer` event. */
   | { Peer: number[] }
+  /** The 7-bit addresses of the I2C devices that answer on these two pins. */
+  | { ScanI2c: { sda: Pin; scl: Pin } }
 
 export type DeviceError =
   | 'Malformed'
@@ -277,6 +279,7 @@ export type DeviceError =
   | 'Unsupported'
   | 'Storage'
   | 'NotConnected'
+  | { HeldLow: Pin }
 
 export type Response =
   | 'Ok'
@@ -301,6 +304,7 @@ export type Response =
   | { Indicators: Indicators }
   | { LayersWith: number[] }
   | { Scan: ScanConfig }
+  | { I2cDevices: number[] }
 
 export type DeviceEvent =
   | { Key: { pos: number; pressed: boolean } }
@@ -367,5 +371,6 @@ export function describeError(error: DeviceError): string {
   }
   if ('UnusablePin' in error) return `Pin ${error.UnusablePin} cannot be used on this chip.`
   if ('ReservedPin' in error) return `Pin ${error.ReservedPin} is marked as reserved.`
+  if ('HeldLow' in error) return `Pin ${error.HeldLow} stays low: check it for a short to ground.`
   return `Pin ${error.DuplicatePin} is used twice.`
 }
