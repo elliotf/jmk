@@ -4,6 +4,7 @@
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use embassy_futures::join::join;
+use embassy_futures::select::{select, select3, Either};
 use embassy_usb::class::hid::{Config as HidConfig, HidBootProtocol, HidReaderWriter, HidSubclass, HidWriter, State};
 use embassy_usb::driver::Driver;
 use embassy_usb::{Builder, Config, Handler, UsbDevice};
@@ -234,6 +235,9 @@ impl<D: Driver<'static>> Usb<D> {
         config.manufacturer = Some(MANUFACTURER);
         config.product = Some(PRODUCT);
         config.max_power = 100;
+        // Lets the computer allow a key press to wake it from sleep. It
+        // still decides per device whether to; see `run_bus`.
+        config.supports_remote_wakeup = true;
 
         let mut builder = Builder::new(
             driver,
@@ -311,12 +315,36 @@ impl<D: Driver<'static>> Usb<D> {
     }
 
     /// Run the bus and all four interfaces, forever.
-    pub async fn run(mut self, hid: &HidQueues, config: &ConfigQueues) {
+    pub async fn run(self, hid: &HidQueues, config: &ConfigQueues) {
+        let Usb { mut device, keyboard, consumer, config: channel, mouse } = self;
         join(
-            join(self.device.run(), self.config.run(config)),
-            join(join(self.keyboard.run(hid), self.consumer.run(hid)), self.mouse.run(hid)),
+            join(run_bus(&mut device, hid), channel.run(config)),
+            join(join(keyboard.run(hid), consumer.run(hid)), mouse.run(hid)),
         )
         .await;
+    }
+}
+
+/// Run the bus. While the computer sleeps, a key press, media key or mouse
+/// report wakes it, if it allowed that. The settings channel does not.
+async fn run_bus<D: Driver<'static>>(device: &mut UsbDevice<'static, D>, hid: &HidQueues) -> ! {
+    loop {
+        device.run_until_suspend().await;
+        // Reports from before the computer went to sleep, such as letting go
+        // of the key that put it to sleep, must not wake it right away. Each
+        // keyboard report carries the full state, so the next one sets right
+        // whatever is lost here.
+        hid.clear();
+        let report = select3(
+            hid.keyboard.ready_to_receive(),
+            hid.consumer.ready_to_receive(),
+            hid.mouse.ready_to_receive(),
+        );
+        if let Either::Second(_) = select(device.wait_resume(), report).await {
+            // Fails if the computer did not allow wakeup or the chip's
+            // driver cannot do it; the computer then wakes by other means.
+            let _ = device.remote_wakeup().await;
+        }
     }
 }
 
