@@ -8,6 +8,11 @@ use core::sync::atomic::{
 };
 
 use embassy_futures::join::join;
+use embassy_futures::select::{
+    select,
+    select3,
+    Either,
+};
 use embassy_usb::class::hid::{
     Config as HidConfig,
     HidBootProtocol,
@@ -24,6 +29,7 @@ use embassy_usb::{
     Builder,
     Config,
     Handler,
+    RemoteWakeupError,
     UsbDevice,
 };
 use jmk_proto::frame::REPORT_SIZE;
@@ -419,6 +425,9 @@ impl<D: Driver<'static>> Usb<D> {
         // a computer tell boards apart in its device list before asking one.
         config.serial_number = Some(SERIAL.init(serial(uid)).as_str());
         config.max_power = 100;
+        // Lets the computer allow a key press to wake it from sleep. It
+        // still decides per device whether to; see `run_bus`.
+        config.supports_remote_wakeup = true;
 
         let mut builder = Builder::new(
             driver,
@@ -495,13 +504,45 @@ impl<D: Driver<'static>> Usb<D> {
         }
     }
 
-    /// Run the bus and all four interfaces, forever.
-    pub async fn run(mut self, hid: &HidQueues, config: &ConfigQueues) {
+    /// Run the bus and all four interfaces, forever. `wake` wakes the
+    /// computer from sleep, for a chip whose USB driver cannot.
+    pub async fn run(self, hid: &HidQueues, config: &ConfigQueues, wake: Option<fn()>) {
+        let Usb { mut device, keyboard, consumer, config: channel, mouse } = self;
         join(
-            join(self.device.run(), self.config.run(config)),
-            join(join(self.keyboard.run(hid), self.consumer.run(hid)), self.mouse.run(hid)),
+            join(run_bus(&mut device, hid, wake), channel.run(config)),
+            join(join(keyboard.run(hid), consumer.run(hid)), mouse.run(hid)),
         )
         .await;
+    }
+}
+
+/// Run the bus. While the computer sleeps, a key press, media key or mouse
+/// report wakes it, if it allowed that. The settings channel does not.
+async fn run_bus<D: Driver<'static>>(device: &mut UsbDevice<'static, D>, hid: &HidQueues, wake: Option<fn()>) -> ! {
+    loop {
+        device.run_until_suspend().await;
+        // Reports from before the computer went to sleep, such as letting go
+        // of the key that put it to sleep, must not wake it right away. Each
+        // keyboard report carries the full state, so the next one sets right
+        // whatever is lost here.
+        hid.clear();
+        let report =
+            select3(hid.keyboard.ready_to_receive(), hid.consumer.ready_to_receive(), hid.mouse.ready_to_receive());
+        if let Either::Second(_) = select(device.wait_resume(), report).await {
+            match device.remote_wakeup().await {
+                // The computer allowed it and the bus sleeps, but the chip's
+                // USB driver cannot wake it: the port can. The computer then
+                // resumes the bus, which ends the wait above next time round.
+                Err(RemoteWakeupError::Unsupported) => {
+                    if let Some(wake) = wake {
+                        wake();
+                    }
+                }
+                // Done, or the computer did not allow it: it then wakes by
+                // other means.
+                Ok(()) | Err(RemoteWakeupError::InvalidState) => {}
+            }
+        }
     }
 }
 

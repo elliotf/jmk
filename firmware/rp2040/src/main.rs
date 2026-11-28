@@ -118,7 +118,7 @@ async fn main(_spawner: Spawner) {
     let cable = link::run(&wiring, &link_queues, p.PIO1);
     let lights = lights::run(p.PIO0, p.DMA_CH0, &wiring);
     let trackball = jmk_embassy::pmw33xx::run(&wiring, sensor::Bus::new);
-    join(join4(run, usb.run(&hid_queues, &config_queues), cable, lights), trackball).await;
+    join(join4(run, usb.run(&hid_queues, &config_queues, Some(wake_computer)), cable, lights), trackball).await;
 }
 
 fn reboot(bootloader: bool) -> ! {
@@ -126,4 +126,11 @@ fn reboot(bootloader: bool) -> ! {
         embassy_rp::rom_data::reset_to_usb_boot(0, 0);
     }
     cortex_m::peripheral::SCB::sys_reset()
+}
+
+/// Wake the computer from sleep: embassy-rp's USB driver does not. The
+/// controller signals the resume on the bus itself (`SIE_CTRL.RESUME`, the
+/// same on the RP2350), as TinyUSB and QMK do.
+fn wake_computer() {
+    embassy_rp::pac::USB.sie_ctrl().modify(|w| w.set_resume(true));
 }

@@ -269,7 +269,8 @@ async fn main(_spawner: Spawner) {
         let usb = Usb::new(driver, board.uid);
         #[cfg(feature = "bringup")]
         bringup::reached(6);
-        usb.run(&usb_reports, &config_queues).await;
+        // The nRF's USB driver wakes the computer itself.
+        usb.run(&usb_reports, &config_queues, None).await;
     };
     let bluetooth = async {
         let controller_peripherals = nrf_sdc::Peripherals::new(
