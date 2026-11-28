@@ -5,6 +5,7 @@
 //! is followed while the keyboard runs.
 
 use core::cell::RefCell;
+use core::convert::Infallible;
 
 use critical_section::Mutex;
 use embassy_rp::clocks::clk_sys_freq;
@@ -68,8 +69,8 @@ pub async fn run(mut pio: Peri<'static, PIO0>, dma: Peri<'static, DMA_CH0>, wiri
     }
 }
 
-async fn send(pio: Peri<'_, PIO0>, channel: &mut dma::Channel<'_>, pin: Option<Pin>) -> core::convert::Infallible {
-    let Some(pin) = pin else { return core::future::pending().await };
+async fn send(pio: Peri<'_, PIO0>, channel: &mut dma::Channel<'_>, pin: Option<Pin>) -> Infallible {
+    let Some(pin) = pin else { match core::future::pending::<Infallible>().await {} };
     let Pio { mut common, mut sm0, .. } = Pio::new(pio, Irqs);
 
     macro_rules! claim {
@@ -78,7 +79,7 @@ async fn send(pio: Peri<'_, PIO0>, channel: &mut dma::Channel<'_>, pin: Option<P
                 // SAFETY: the keyboard logic never touches the light pin
                 // (it refuses a configuration that uses it twice).
                 $($number => common.make_pio_pin(unsafe { peripherals::$name::steal() }),)*
-                _ => return core::future::pending().await,
+                _ => match core::future::pending::<Infallible>().await {},
             }
         };
     }

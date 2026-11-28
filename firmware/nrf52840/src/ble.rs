@@ -5,7 +5,7 @@
 //! stored bond.
 
 use embassy_futures::join::join;
-use embassy_futures::select::{select, select3, Either, Either3};
+use embassy_futures::select::{select3, Either3};
 use embassy_time::{Duration, Timer};
 use jmk_embassy::queue::HidQueues;
 use jmk_embassy::usb::{report_map, MANUFACTURER, PID, PRODUCT, REPORT_MAP_SIZE, VID};
