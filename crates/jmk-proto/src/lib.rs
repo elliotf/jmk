@@ -18,8 +18,9 @@ use serde::{Deserialize, Serialize};
 /// of two rectangles, [`Request::SetKeyParts`]; 21 [`Request::WatchLog`]; 22 [`LinkConfig::Ble`]
 /// with a main half; 23 [`jmk_core::Basic::Wireless`], [`Request::SetPower`] and
 /// [`Request::GetBattery`]; 24 [`Effect::Ripple`] and [`Request::SetLightPower`];
-/// 25 [`Shows::TopLayer`], [`Request::SetIndicatorLevels`] and 16 indicators.
-pub const PROTOCOL_VERSION: u16 = 25;
+/// 25 [`Shows::TopLayer`], [`Request::SetIndicatorLevels`] and 16 indicators;
+/// 26 [`Request::FindSensors`].
+pub const PROTOCOL_VERSION: u16 = 26;
 
 /// Hosts a keyboard with a radio stays paired with, one per profile; see
 /// [`jmk_core::Wireless`].
@@ -279,6 +280,20 @@ impl SensorModel {
         }
     }
 }
+
+/// A device that answered on I2C, and the pins it answered on; see
+/// [`Request::FindSensors`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundSensor {
+    /// Its 7-bit address, which says what it is (0x2A a Cirque Pinnacle,
+    /// 0x74 an Azoteq IQS5xx).
+    pub address: u8,
+    pub sda: Pin,
+    pub scl: Pin,
+}
+
+/// Devices a [`Response::Sensors`] lists at most.
+pub const MAX_FOUND_SENSORS: usize = 16;
 
 /// A trackball (or another motion sensor) on this board. Each half of a
 /// split has its own; kept apart from [`HardwareConfig`] like [`MoreWiring`],
@@ -819,6 +834,17 @@ pub enum Request {
     /// How bright each indicator in [`Indicators::list`] is when it shows,
     /// by its place there; one without a level here is at full, 255.
     SetIndicatorLevels(Vec<u8, MAX_INDICATORS>),
+    /// Look for I2C devices, such as touchpads, on the free pins: answered
+    /// with every address that acknowledges and the pins it answered on.
+    /// Free pins are those not used in the configuration (keys, knobs,
+    /// the cable, the lights, the battery, the trackball, reserved pins).
+    /// Every bus the chip's I2C hardware could run is tried at once, so it
+    /// takes about a tenth of a second, during which keys are not read.
+    /// Pins are only driven low or let go, as for wiring detection.
+    /// Refused with [`Error::Unsupported`] by a chip without a rule for its
+    /// I2C pins, while wiring detection or [`Request::HoldLow`] is on, and
+    /// over the cable.
+    FindSensors,
 }
 
 /// How long one [`Request::HostScroll`] lasts.
@@ -858,6 +884,7 @@ pub enum Response {
     Battery { this: Option<BatteryLevel>, other: Option<BatteryLevel> },
     LightPower(Option<Pin>),
     IndicatorLevels(Vec<u8, MAX_INDICATORS>),
+    Sensors(Vec<FoundSensor, MAX_FOUND_SENSORS>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

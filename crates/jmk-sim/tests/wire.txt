@@ -1,5 +1,5 @@
-enum Request: GetInfo Reboot GetHardware SetHardware GetLayerCount SetLayerCount GetActions SetActions GetHoldTapProfiles SetHoldTapProfile GetCombos SetCombos GetMacro SetMacro GetMeta SetMeta GetLayout SetLayout GetSplitStatus Save FactoryReset WatchKeys StartProbe StopProbe HoldLow GetLighting SetLighting IdentifyLed GetLayerColors SetLayerColors GetMacroName SetMacroName GetLetterRows SetLetterRows ResolveSplit SplitAgreed GetMoreWiring SetMoreWiring GetComboOptions SetComboOptions GetDoubles SetDoubles GetIndicators SetIndicators GetLayersWith SetLayersWith GetScan SetScan Peer GetPointing SetPointing HostScroll GetKeyParts SetKeyParts WatchLog GetPower GetBattery SetPower GetLightPower SetLightPower
-enum Response: Ok Error Info Hardware LayerCount Actions HoldTapProfiles Combos Macro Meta Layout SplitStatus Lighting LayerColors MacroName LetterRows MoreWiring ComboOptions Doubles Indicators LayersWith Scan Pointing KeyParts Power Battery LightPower
+enum Request: GetInfo Reboot GetHardware SetHardware GetLayerCount SetLayerCount GetActions SetActions GetHoldTapProfiles SetHoldTapProfile GetCombos SetCombos GetMacro SetMacro GetMeta SetMeta GetLayout SetLayout GetSplitStatus Save FactoryReset WatchKeys StartProbe StopProbe HoldLow GetLighting SetLighting IdentifyLed GetLayerColors SetLayerColors GetMacroName SetMacroName GetLetterRows SetLetterRows ResolveSplit SplitAgreed GetMoreWiring SetMoreWiring GetComboOptions SetComboOptions GetDoubles SetDoubles GetIndicators SetIndicators GetLayersWith SetLayersWith GetScan SetScan Peer GetPointing SetPointing HostScroll GetKeyParts SetKeyParts WatchLog GetPower GetBattery SetPower GetLightPower SetLightPower GetIndicatorLevels SetIndicatorLevels FindSensors
+enum Response: Ok Error Info Hardware LayerCount Actions HoldTapProfiles Combos Macro Meta Layout SplitStatus Lighting LayerColors MacroName LetterRows MoreWiring ComboOptions Doubles Indicators LayersWith Scan Pointing KeyParts Power Battery LightPower IndicatorLevels Sensors
 enum Error: Malformed OutOfRange UnusablePin ReservedPin DuplicatePin TooManyKeys Full Unsupported Storage NotConnected
 enum Event: Key Probe Resolved Layers Peer Scroll Log
 enum DeviceMessage: Response Event
@@ -24,6 +24,7 @@ struct KeyPart: key x y w h
 struct Meta: name controller
 struct PowerConfig: battery sleep_after_min
 enum Battery: None Vddh Divider
+struct FoundSensor: address sda scl
 enum Action: Transparent Basic HoldTap
 enum Basic: None Key Mods ModKey Consumer MomentaryLayer ToggleLayer ToLayer OneShotMods Macro Custom MouseButtons MouseMove MouseWheel Pointing Wireless
 enum Wireless: Profile NextProfile PreviousProfile ForgetProfile PreferUsb PreferBluetooth ToggleOutput

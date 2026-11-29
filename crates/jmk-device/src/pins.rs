@@ -40,6 +40,13 @@ pub trait Pins {
     /// or not measured; called on every tick. A port with a radio reports
     /// the lower of the two levels to its hosts.
     fn other_battery(&mut self, _level: Option<BatteryLevel>) {}
+    /// The pins that can carry an I2C bus's data line (SDA) and those that
+    /// can carry its clock (SCL), one bit per pin, as the chip's I2C
+    /// hardware allows; `None` on a chip without such a rule. Used to look
+    /// for I2C devices; see [`jmk_proto::Request::FindSensors`].
+    fn i2c_pins(&self) -> Option<(u64, u64)> {
+        None
+    }
     /// Whether a light chain can be run from this pin.
     fn supports_lights(&self, _pin: Pin) -> bool {
         false

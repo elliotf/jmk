@@ -95,6 +95,13 @@ impl Pins for RpPins {
         crate::link::supported(link)
     }
 
+    /// Each I2C controller takes SDA on pins 4n and 4n + 2 and SCL on 4n + 1
+    /// and 4n + 3: data on the even pins, the clock on the odd ones.
+    fn i2c_pins(&self) -> Option<(u64, u64)> {
+        let even = 0x5555_5555_5555_5555 & self.usable();
+        Some((even, self.usable() & !even))
+    }
+
     fn supports_lights(&self, pin: Pin) -> bool {
         (pin as usize) < GPIO_COUNT
     }

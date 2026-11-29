@@ -30,6 +30,7 @@ usage: jmk [--device <chip id>] <command>
   probe <pins> [seconds]        report connections between pins (default 10 s)
   watch [seconds]               report key positions as they change (default 10 s)
   log [seconds]                 the firmware's log, kept messages first (until Ctrl-C)
+  find-sensors                  I2C devices, such as touchpads, on the free pins
   save                          write the configuration to flash
   factory-reset                 erase the saved configuration
   reboot                        restart the firmware
@@ -152,12 +153,36 @@ fn run(device: Option<&str>, args: &[&str]) -> Result<()> {
             keyboard.print_log(duration);
             keyboard.ok(Request::WatchLog(false))
         }
+        ["find-sensors"] => {
+            let found = match open()?.request(Request::FindSensors)? {
+                Response::Sensors(found) => found,
+                Response::Error(error) => return Err(format!("the keyboard refused: {error:?}")),
+                _ => return unexpected(),
+            };
+            if found.is_empty() {
+                println!("no device answered");
+            }
+            for sensor in found {
+                let name = known_device(sensor.address).unwrap_or("unknown");
+                println!("SDA {:>2}, SCL {:>2}: 0x{:02x}  {name}", sensor.sda, sensor.scl, sensor.address);
+            }
+            Ok(())
+        }
         ["save"] => open()?.ok(Request::Save),
         ["factory-reset"] => open()?.ok(Request::FactoryReset),
         ["reboot"] => open()?.ok(Request::Reboot { bootloader: false }),
         ["bootloader"] => open()?.ok(Request::Reboot { bootloader: true }),
         ["flash", image] => flash(device, image),
         _ => Err(USAGE.into()),
+    }
+}
+
+/// I2C devices by their address: the touchpads JMK drives or is meant to.
+fn known_device(address: u8) -> Option<&'static str> {
+    match address {
+        0x2A => Some("Cirque Pinnacle trackpad"),
+        0x74 => Some("Azoteq IQS5xx trackpad (TPS43, TPS65), not supported yet"),
+        _ => None,
     }
 }
 
