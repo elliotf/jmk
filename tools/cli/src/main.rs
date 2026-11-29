@@ -177,10 +177,12 @@ fn run(device: Option<&str>, args: &[&str]) -> Result<()> {
     }
 }
 
-/// I2C devices by their address: the touchpads JMK drives or is meant to.
+/// I2C devices by their address: the touchpads JMK drives or is meant to,
+/// and other parts often found on keyboards.
 fn known_device(address: u8) -> Option<&'static str> {
     match address {
         0x2A => Some("Cirque Pinnacle trackpad"),
+        0x3C | 0x3D => Some("OLED display (SSD1306 / SH1106), not supported yet"),
         0x74 => Some("Azoteq IQS5xx trackpad (TPS43, TPS65), not supported yet"),
         _ => None,
     }
