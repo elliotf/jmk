@@ -4,6 +4,7 @@
 
 import { markRaw, reactive, type Raw } from 'vue'
 import type { AddPlan } from './addkey'
+import { BOARDS, type Board } from './boards'
 import { COMBO_OPTIONS_PROTOCOL, KeyboardClient, LIGHT_POWER_PROTOCOL, POINTING_PROTOCOL, RADIO_PROTOCOL, WIRELESS_PROTOCOL } from './client'
 import type { DemoHalf } from './demos'
 import { localPositions, partPins, wiringParts } from './definition'
@@ -298,6 +299,36 @@ export function pinsInUse(session: Pick<Session, 'hardware' | 'lighting' | 'indi
   return used
 }
 
+/**
+ * `reserved` with the pins of the board's own parts added (its LED, power
+ * switches), so the firmware never touches them, for example when it looks
+ * for touchpads. Pins in `inUse` are left out: the keyboard refuses a
+ * reserved pin that is in use.
+ */
+export function reserveBoardPins(reserved: Pin[], board: Board, inUse: Set<Pin>): Pin[] {
+  const own = board.internal.map((part) => part.pin).filter((pin) => !inUse.has(pin) && !reserved.includes(pin))
+  return [...reserved, ...own]
+}
+
+/**
+ * A keyboard set up before the app reserved the board's own pins gets them
+ * now. Not counted as a change to save: it only adds what the setup would
+ * have, and is written with the next save, or done again the next time.
+ */
+async function reserveOwnPins(session: Session): Promise<void> {
+  const board = BOARDS.find((each) => each.id === session.meta.controller)
+  if (!board) return
+  const reserved_pins = reserveBoardPins(session.hardware.reserved_pins, board, pinsInUse(session))
+  if (reserved_pins.length === session.hardware.reserved_pins.length) return
+  const hardware = { ...session.hardware, reserved_pins }
+  try {
+    await session.client.setHardware(hardware)
+    session.hardware = hardware
+  } catch {
+    // Refused: the keyboard stays as it was, and so does the search.
+  }
+}
+
 /** A half set up to talk to the other one by Bluetooth: whether it is the main half. */
 export function radioLink(hardware: HardwareConfig): { main: boolean } | undefined {
   const split = hardware.split
@@ -436,6 +467,7 @@ export async function openSession(transport: Transport, demo?: DemoHalf): Promis
     }
   }
   await refresh(session)
+  await reserveOwnPins(session)
   session.bootLink = linkOf(session.hardware)
   session.bootLightPin = session.lighting.pin
   await client.watchKeys(true)

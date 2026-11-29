@@ -56,7 +56,7 @@ import { ALPHAS, letterActions, rowLayout, splitRows } from '../lib/starter'
 import LetterRows from '../components/LetterRows.vue'
 import type { Action, Contact, EncoderConfig, HardwareConfig, KeyGeometry, Pin } from '../lib/protocol'
 import { LIMITS } from '../lib/protocol'
-import { applyDefinition, canKeepLetterRows, canLinkAnyPins, canShareWire, hasRadio, linkFor, radioLink, isConfigured, knobSpot, linkPins, splitOffset, needsRestart, restart, save, setHardware, setLayout, setMeta, SPLIT_PROTOCOL, starterLayout, type Session } from '../lib/session'
+import { applyDefinition, canKeepLetterRows, canLinkAnyPins, canShareWire, hasRadio, linkFor, radioLink, isConfigured, knobSpot, linkPins, pinsInUse, reserveBoardPins, splitOffset, needsRestart, restart, save, setHardware, setLayout, setMeta, SPLIT_PROTOCOL, starterLayout, type Session } from '../lib/session'
 
 const props = defineProps<{ session: Session }>()
 
@@ -640,6 +640,7 @@ const plans = computed(() => {
             ? { Half: { link: linkFor(link), offset } }
             : 'None',
     }
+    hardware.reserved_pins = reserveBoardPins(hardware.reserved_pins, boardOf(half), pinsInUse({ ...half, hardware }))
     const plan = { half, hardware, positions: result.wiring.positions, offset }
     offset += localPositions(hardware)
     return plan

@@ -376,7 +376,7 @@ export type Request =
   | 'GetLightPower'
   /** The pin that switches the light chain's power on (driven high), as on the Glove80. */
   | { SetLightPower: Pin | null }
-  /** I2C devices, such as touchpads, on the pins nothing else uses. */
+  /** I2C devices, such as touchpads, on the pins not in use or reserved. */
   | 'FindSensors'
   /** A request for the other half of a split, in the bytes it takes over USB; its answer comes as a `Peer` event. */
   | { Peer: number[] }

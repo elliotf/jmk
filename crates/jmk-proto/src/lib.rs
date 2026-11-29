@@ -836,8 +836,11 @@ pub enum Request {
     SetIndicatorLevels(Vec<u8, MAX_INDICATORS>),
     /// Look for I2C devices, such as touchpads, on the free pins: answered
     /// with every address that acknowledges and the pins it answered on.
-    /// Free pins are those not used in the configuration (keys, knobs,
-    /// the cable, the lights, the battery, the trackball, reserved pins).
+    /// Free pins are those not used in the configuration (keys, knobs, the
+    /// cable, the lights and their power pin, the battery, the trackball)
+    /// and not reserved. The configurator reserves the pins of the board's
+    /// own parts (its LED, power switches), which the firmware does not
+    /// know otherwise.
     /// Every bus the chip's I2C hardware could run is tried at once, so it
     /// takes about a tenth of a second, during which keys are not read.
     /// Pins are only driven low or let go, as for wiring detection.

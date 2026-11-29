@@ -30,7 +30,7 @@ usage: jmk [--device <chip id>] <command>
   probe <pins> [seconds]        report connections between pins (default 10 s)
   watch [seconds]               report key positions as they change (default 10 s)
   log [seconds]                 the firmware's log, kept messages first (until Ctrl-C)
-  find-sensors                  I2C devices, such as touchpads, on the free pins
+  find-sensors                  I2C devices, such as touchpads, on pins not in use or reserved
   save                          write the configuration to flash
   factory-reset                 erase the saved configuration
   reboot                        restart the firmware

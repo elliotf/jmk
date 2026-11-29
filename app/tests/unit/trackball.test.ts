@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { DEMOS } from '../../src/lib/demos'
 import { describeBasic, legend, TRACKBALL_ACTIONS } from '../../src/lib/keycodes'
 import type { PointingConfig } from '../../src/lib/protocol'
-import { applyDefinition, canTrackball, exportDefinition, openSession, pinsInUse, setHardware, setPointing, type Session } from '../../src/lib/session'
+import { applyDefinition, canTrackball, exportDefinition, openSession, pinsInUse, setHardware, setLayout, setMeta, setPointing, starterLayout, type Session } from '../../src/lib/session'
 import { advanceVirtualTime, VirtualTransport } from '../../src/lib/transport'
 import { loadBridge } from '../../src/lib/wasm'
 
@@ -63,6 +63,21 @@ describe('trackballs', () => {
     const [sck, mosi, miso, cs] = usable.filter((pin) => !used.has(pin))
     await during(setPointing(session, { ...BALL, sensor: { sck, mosi, miso, cs } }))
     expect(pinsInUse(session)).toEqual(new Set([...used, sck, mosi, miso, cs]))
+  })
+
+  it("leaves the board's own parts alone: the app reserves their pins", async () => {
+    const session = await macropad()
+    // Set up before the app did that: a key on the Pico's LED pin, nothing reserved.
+    await during(setHardware(session, { ...session.hardware, matrix: { Direct: { pins: [2, 25], active_high: false } } }))
+    await during(setMeta(session, { name: 'Old', controller: 'pico' }))
+    await during(setLayout(session, starterLayout(session.hardware)))
+    expect(session.hardware.reserved_pins).toEqual([])
+
+    const demo = DEMOS.find((d) => d.id === 'macropad')!
+    const again = await during(openSession((session.transport as VirtualTransport).again(), demo.halves[0]))
+    // Power mode, USB power sense and supply sense; the LED pin carries a key.
+    expect(again.hardware.reserved_pins).toEqual([23, 24, 29])
+    expect(again.unsaved).toBe(false)
   })
 
   it('travel with a keyboard file', async () => {
