@@ -272,7 +272,7 @@ fn bytes<const N: usize>(from: &[u8], at: usize) -> [u8; N] {
     core::array::from_fn(|i| from[at + i])
 }
 
-fn crc32(bytes: &[u8]) -> u32 {
+pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;
     for byte in bytes {
         crc ^= *byte as u32;

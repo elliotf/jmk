@@ -184,6 +184,33 @@ export interface LightZone {
   speed: number
 }
 
+/** Steps a `LightingPattern` has at most. */
+export const MAX_PATTERN_STEPS = 16
+
+/**
+ * A picture over the lights for a while, such as a notification: the pattern
+ * of a blink(1) light. Each step fades its lights into its colour over
+ * `fade_ms`, then the next starts after `ms`. Not part of the configuration:
+ * never saved, and both halves of a split show it.
+ */
+export interface LightingPattern {
+  /** 0 plays it until it is ended. */
+  repeats: number
+  fade_ms: number
+  /** At least one, lasting more than 0 ms together. */
+  steps: LightingPatternStep[]
+}
+
+export interface LightingPatternStep {
+  /** Red, green, blue. */
+  color: [number, number, number]
+  ms: number
+  zone: LightingPatternZone
+}
+
+/** blink(1)'s LED 0, 1 and 2. */
+export type LightingPatternZone = 'All' | 'Keys' | 'Underglow'
+
 export interface LightingConfig {
   pin: Pin | null
   order: ColorOrder
@@ -394,6 +421,11 @@ export type Request =
   | 'GetPointers'
   /** Up to four per board. */
   | { SetPointers: Pointer[] }
+  /** From protocol 28: into memory on both halves, not saved; nothing plays yet. */
+  | { LoadLightingPattern: LightingPattern }
+  /** Play the pattern loaded, from its start, on both halves together. */
+  | 'PlayLightingPattern'
+  | 'StopLightingPattern'
   /** A request for the other half of a split, in the bytes it takes over USB; its answer comes as a `Peer` event. */
   | { Peer: number[] }
   /** The app scrolls for the trackball while this is renewed (see HOST_SCROLL_MS), or stops with false. */

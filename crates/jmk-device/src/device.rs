@@ -41,6 +41,7 @@ use crate::link::{
     Link,
     Motion,
     Own,
+    PatternState,
     Post,
     Remote,
     Split,
@@ -69,6 +70,7 @@ use crate::sync::{
 mod halves;
 mod keymap;
 mod lighting;
+mod pattern;
 mod probing;
 mod requests;
 mod saving;
@@ -138,6 +140,12 @@ pub struct Device<'a, P, F> {
     /// The two digests last compared and since when they have been these.
     compared: Option<((u32, u32), Millis)>,
     fetch: Option<Fetch>,
+    /// The lighting pattern of both halves; see `device/pattern.rs`.
+    pattern: Option<pattern::Loaded>,
+    pulling: Option<pattern::Pulling>,
+    pattern_state: PatternState,
+    /// Playing was asked for, then: waiting for the other half.
+    play_asked: Option<Millis>,
     sync: SplitSync,
     /// The digest and saved state `sync` was worked out for.
     sync_of: Option<(u32, bool)>,
@@ -224,6 +232,10 @@ impl<'a, P: Pins, F: NorFlash> Device<'a, P, F> {
             take: false,
             compared: None,
             fetch: None,
+            pattern: None,
+            pulling: None,
+            pattern_state: PatternState { generation: 0, digest: 0, playing: None, holds: 0 },
+            play_asked: None,
             sync: SplitSync::Unknown,
             sync_of: None,
             now: 0,
@@ -372,6 +384,7 @@ impl<'a, P: Pins, F: NorFlash> Device<'a, P, F> {
             pointing_held,
             scrolled,
             scroll_sent,
+            pattern_state,
             ..
         } = self;
         // This board's pointing devices, with their axes as the user sees them.
@@ -474,7 +487,8 @@ impl<'a, P: Pins, F: NorFlash> Device<'a, P, F> {
                     };
                     let two_wires = matches!(hardware.split.link(), Some(jmk_proto::LinkConfig::Uart { .. }));
                     let battery = pins.battery(&config.power.battery);
-                    let own = Own { host, first, positions: local, uid, about, shows, two_wires, battery };
+                    let pattern = *pattern_state;
+                    let own = Own { host, first, positions: local, uid, about, shows, two_wires, battery, pattern };
                     post = split.tick(now, link, own, |remote| match remote {
                         Remote::Key { pos, pressed } => key(theirs + pos as usize, pressed, false),
                         Remote::Tap(pos) => {
@@ -555,7 +569,10 @@ impl<'a, P: Pins, F: NorFlash> Device<'a, P, F> {
                 }
                 if is_half {
                     let parts = core::mem::take(&mut post.parts);
+                    // Chunks are the pattern's unless the keymap is being pulled.
+                    let (asked, chunk) = (post.fetch, if self.fetch.is_none() { post.chunk.take() } else { None });
                     self.sync_keymap(now, out, link, post);
+                    self.sync_pattern(link, asked, chunk);
                     self.talk_to_peer(now, out, link, parts, for_peer, &mut event);
                 }
                 return;

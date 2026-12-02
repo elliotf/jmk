@@ -25,6 +25,9 @@ use jmk_proto::{
     Led,
     LightZone,
     LightingConfig,
+    LightingPattern,
+    LightingPatternStep,
+    LightingPatternZone,
     LinkConfig,
     MatrixConfig,
     Meta,
@@ -1500,6 +1503,192 @@ fn the_lights_of_both_halves_answer_to_keys_of_either_and_move_as_one() {
         assert_ne!(right.kb.pins().lights()[2], [0; 3]);
         if typed_on_left { &mut left } else { &mut right }.kb.set_key(key, false);
     }
+}
+
+const RED: [u8; 3] = [255, 0, 0];
+const GREEN: [u8; 3] = [0, 255, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
+const DARK: [u8; 3] = [0, 0, 0];
+
+/// A pattern as a request, each step a colour, its time and its lights.
+fn pattern(repeats: u8, fade_ms: u16, steps: &[([u8; 3], u16, LightingPatternZone)]) -> LightingPattern {
+    let steps = steps.iter().map(|&(color, ms, zone)| LightingPatternStep { color, ms, zone }).collect();
+    LightingPattern { repeats, fade_ms, steps }
+}
+
+/// Blue for 100 ms, dark for 100, all the lights, `repeats` times.
+fn blue_blinks(repeats: u8) -> LightingPattern {
+    pattern(repeats, 0, &[(BLUE, 100, LightingPatternZone::All), (DARK, 100, LightingPatternZone::All)])
+}
+
+/// Load `pattern` into `rig` and play it.
+fn play(rig: &mut Rig, pattern: LightingPattern) {
+    rig.ok(Request::LoadLightingPattern(pattern));
+    rig.ok(Request::PlayLightingPattern);
+}
+
+/// Three lights (two keys, one underglow) at full brightness, sent in RGB
+/// order so what they show reads as it is.
+fn lit(keys: LightZone, underglow: LightZone) -> LightingConfig {
+    LightingConfig { order: ColorOrder::Rgb, keys, underglow, ..lighting(Effect::Off, Effect::Off) }
+}
+
+fn solid(rgb_hue: u8) -> LightZone {
+    LightZone { effect: Effect::Solid, hue: rgb_hue, sat: 255, val: 255, speed: 0 }
+}
+
+fn dark_zone() -> LightZone {
+    LightZone { effect: Effect::Off, ..solid(0) }
+}
+
+/// A board with the three lights, showing `config`.
+fn lit_board(config: &LightingConfig) -> Rig {
+    let mut rig = Rig::wires(&[Wire::Ground(2), Wire::Ground(3)]);
+    rig.ok(Request::SetHardware(direct(&[2, 3])));
+    rig.ok(Request::SetLighting(config.clone()));
+    rig.run(30);
+    rig
+}
+
+/// Run `rig` on to `at` ms, `now` being where it is, and check the lights.
+fn check_at(rig: &mut Rig, now: &mut u64, at: u64, wanted: [[u8; 3]; 3]) {
+    rig.run(at - *now);
+    *now = at;
+    assert_eq!(rig.kb.pins().lights(), wanted, "{at} ms in");
+}
+
+#[test]
+fn a_pattern_plays_over_the_lights_then_they_show_what_they_did() {
+    let config = lit(solid(0), dark_zone());
+    let mut rig = lit_board(&config);
+    let normal = [RED, RED, DARK];
+    assert_eq!(rig.kb.pins().lights(), normal);
+
+    play(&mut rig, blue_blinks(2));
+    let mut now = 0;
+    // Each step lasts its time; "dark" is a colour of the pattern, and the
+    // lights' own picture is back only once it ends, after two rounds.
+    for (at, wanted) in [(50, [BLUE; 3]), (150, [DARK; 3]), (250, [BLUE; 3]), (350, [DARK; 3]), (450, normal)] {
+        check_at(&mut rig, &mut now, at, wanted);
+    }
+    // Not a setting: the lighting is as it was.
+    let Response::Lighting(after) = rig.kb.request(Request::GetLighting) else { panic!() };
+    assert_eq!(after, config);
+}
+
+#[test]
+fn each_step_colours_its_own_lights_and_the_others_keep_theirs() {
+    let mut rig = lit_board(&lit(solid(0), solid(0)));
+    play(
+        &mut rig,
+        pattern(1, 0, &[(GREEN, 100, LightingPatternZone::Keys), (BLUE, 100, LightingPatternZone::Underglow)]),
+    );
+    let mut now = 0;
+    // The underglow shows its own red until a step reaches it; the keys
+    // keep their green after.
+    check_at(&mut rig, &mut now, 50, [GREEN, GREEN, RED]);
+    check_at(&mut rig, &mut now, 150, [GREEN, GREEN, BLUE]);
+    check_at(&mut rig, &mut now, 250, [RED, RED, RED]);
+}
+
+#[test]
+fn a_step_fades_into_its_colour() {
+    let mut rig = lit_board(&lit(dark_zone(), dark_zone()));
+    play(&mut rig, pattern(1, 200, &[([200, 0, 0], 400, LightingPatternZone::All)]));
+    rig.run(100);
+    let half = rig.kb.pins().lights()[0][0];
+    assert!((60..=140).contains(&half), "about half way at 100 of 200 ms: {half}");
+    rig.run(150);
+    assert_eq!(rig.kb.pins().lights()[0], [200, 0, 0]);
+}
+
+#[test]
+fn a_pattern_of_no_repeats_plays_until_it_is_ended() {
+    let mut rig = lit_board(&lit(solid(0), dark_zone()));
+    play(&mut rig, blue_blinks(0));
+    let mut now = 0;
+    check_at(&mut rig, &mut now, 10_050, [BLUE; 3]);
+    check_at(&mut rig, &mut now, 10_150, [DARK; 3]);
+    rig.ok(Request::StopLightingPattern);
+    rig.run(30);
+    assert_eq!(rig.kb.pins().lights(), [RED, RED, DARK]);
+}
+
+#[test]
+fn an_indicator_showing_its_state_stays_above_a_pattern() {
+    let mut rig = lit_board(&lit(dark_zone(), dark_zone()));
+    // The first light shows caps lock, in white.
+    let caps = Indicator { led: 0, shows: Shows::CapsLock, hue: 0, sat: 0 };
+    rig.ok(Request::SetIndicators(indicators(None, &[caps])));
+    play(&mut rig, pattern(0, 0, &[(BLUE, 1000, LightingPatternZone::All)]));
+    rig.run(30);
+    assert_eq!(rig.kb.pins().lights(), [BLUE; 3], "its state off, it joins the pattern");
+    rig.kb.set_locks(0b010);
+    rig.run(30);
+    assert_eq!(rig.kb.pins().lights(), [[255; 3], BLUE, BLUE]);
+    rig.kb.set_locks(0);
+    rig.run(30);
+    assert_eq!(rig.kb.pins().lights(), [BLUE; 3]);
+}
+
+#[test]
+fn a_pattern_keeps_to_the_brightness_limit() {
+    let mut rig = lit_board(&LightingConfig { limit: 51, ..lit(dark_zone(), dark_zone()) });
+    play(&mut rig, blue_blinks(1));
+    rig.run(30);
+    assert_eq!(rig.kb.pins().lights(), [[0, 0, 51]; 3]);
+}
+
+#[test]
+fn a_pattern_that_would_never_show_is_refused() {
+    let mut rig = lit_board(&lit(dark_zone(), dark_zone()));
+    let refused = |rig: &mut Rig, pattern| rig.kb.request(Request::LoadLightingPattern(pattern));
+    assert_eq!(refused(&mut rig, pattern(1, 0, &[])), Response::Error(Error::OutOfRange));
+    let instant = pattern(1, 0, &[(BLUE, 0, LightingPatternZone::All), (DARK, 0, LightingPatternZone::Keys)]);
+    assert_eq!(refused(&mut rig, instant), Response::Error(Error::OutOfRange));
+    // Nothing to play.
+    assert_eq!(rig.kb.request(Request::PlayLightingPattern), Response::Error(Error::OutOfRange));
+}
+
+#[test]
+fn a_pattern_plays_on_both_halves_in_step_and_ends_on_both() {
+    let (mut left, mut right) = saved_pair();
+    run_both(&mut left, &mut right, 1500);
+    // Each half has its own chain, showing red.
+    for half in [&mut left, &mut right] {
+        half.ok(Request::SetLighting(lit(solid(0), solid(0))));
+    }
+    run_both(&mut left, &mut right, 60);
+    let both = |left: &Rig, right: &Rig| (left.kb.pins().lights(), right.kb.pins().lights());
+
+    // Given to the half that does not type: the other half pulls the
+    // pattern from it, and both start once it has.
+    play(&mut right, blue_blinks(3));
+    let mut waited = 0;
+    while left.kb.pins().lights() == [RED; 3] {
+        run_both(&mut left, &mut right, 1);
+        waited += 1;
+        assert!(waited < 300, "the other half never started");
+    }
+    assert_eq!(both(&left, &right), (vec![BLUE; 3], vec![BLUE; 3]), "both start together");
+    // Within a frame of the start; the phases from there, in step.
+    for wanted in [BLUE, DARK, BLUE] {
+        run_both(&mut left, &mut right, 50);
+        assert_eq!(both(&left, &right), (vec![wanted; 3], vec![wanted; 3]));
+        run_both(&mut left, &mut right, 50);
+    }
+
+    // Stopped on the other half, it stops on both.
+    left.ok(Request::StopLightingPattern);
+    run_both(&mut left, &mut right, 60);
+    assert_eq!(both(&left, &right), (vec![RED; 3], vec![RED; 3]));
+    run_both(&mut left, &mut right, 1000);
+    assert_eq!(right.kb.pins().lights(), [RED; 3], "and it does not come back");
+
+    // Loaded once, played again with a request of a few bytes.
+    right.ok(Request::PlayLightingPattern);
+    run_both(&mut left, &mut right, 100);
+    assert_eq!(both(&left, &right), (vec![BLUE; 3], vec![BLUE; 3]));
 }
 
 #[test]

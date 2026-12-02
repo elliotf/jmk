@@ -80,6 +80,10 @@ const MOTION_MS_ONE_WIRE: Millis = 8;
 /// it skips the message.
 const TYPE_BATTERY: u8 = 11;
 const FLAG_USB_POWER: u8 = 1;
+/// What the sender says about its lighting pattern: a [`PatternState`].
+/// Firmware from before it skips the message.
+const TYPE_PATTERN: u8 = 12;
+const FLAG_PLAYING: u8 = 1;
 const _: () = assert!(MAX_BODY >= 4 + PART);
 
 const FLAG_CLEAN: u8 = 1;
@@ -122,6 +126,25 @@ pub(crate) enum Message {
     Part(Part),
     Motion(Motion),
     Battery(BatteryLevel),
+    Pattern(PatternState),
+}
+
+/// What a half says about the lighting pattern of both halves. The pattern
+/// itself is pulled by its digest like the keymap, with
+/// [`Split::send_fetch`]; see `device/pattern.rs`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PatternState {
+    /// Counts up with every change made on either half: the half with the
+    /// higher one has the newer state, and the other takes it.
+    pub generation: u8,
+    /// The digest of the pattern the state is about; 0 for none.
+    pub digest: u32,
+    /// Playing it since this time on the clock the halves share (its low
+    /// 32 bits).
+    pub playing: Option<u32>,
+    /// The digest of the pattern this half has, which may still be on its
+    /// way; 0 for none.
+    pub holds: u32,
 }
 
 /// How far a trackball moved, with the axes as the user sees them, and
@@ -237,6 +260,14 @@ impl Parser {
             (TYPE_CLOCK, [a, b, c, d, layers, locks, ..]) => {
                 Some(Message::Clock(u32::from_le_bytes([*a, *b, *c, *d]), (*layers, *locks)))
             }
+            (TYPE_PATTERN, [generation, d0, d1, d2, d3, flags, s0, s1, s2, s3, h0, h1, h2, h3, ..]) => {
+                Some(Message::Pattern(PatternState {
+                    generation: *generation,
+                    digest: u32::from_le_bytes([*d0, *d1, *d2, *d3]),
+                    playing: (flags & FLAG_PLAYING != 0).then(|| u32::from_le_bytes([*s0, *s1, *s2, *s3])),
+                    holds: u32::from_le_bytes([*h0, *h1, *h2, *h3]),
+                }))
+            }
             (TYPE_MOTION, [flags, counts, x0, x1, y0, y1]) => Some(Message::Motion(Motion {
                 x: i16::from_le_bytes([*x0, *x1]),
                 y: i16::from_le_bytes([*y0, *y1]),
@@ -285,6 +316,7 @@ pub(crate) struct Own {
     pub two_wires: bool,
     /// This half's battery, if it is measured.
     pub battery: Option<BatteryLevel>,
+    pub pattern: PatternState,
 }
 
 /// What the other half asked for or sent of its keymap on one tick.
@@ -333,6 +365,9 @@ pub(crate) struct Split {
     motion_sent: Option<Millis>,
     /// The other half's battery as it last said.
     peer_battery: Option<BatteryLevel>,
+    /// The pattern state as the other half last said, and this half.
+    peer_pattern: Option<PatternState>,
+    sent_pattern: Option<PatternState>,
 }
 
 impl Split {
@@ -361,6 +396,8 @@ impl Split {
             motion: [Motion { x: 0, y: 0, scroll: false, counts: 1 }, Motion { x: 0, y: 0, scroll: true, counts: 1 }],
             motion_sent: None,
             peer_battery: None,
+            peer_pattern: None,
+            sent_pattern: None,
         }
     }
 
@@ -410,6 +447,12 @@ impl Split {
     /// The other half's battery, while it is connected and measures it.
     pub fn peer_battery(&self, now: Millis) -> Option<BatteryLevel> {
         self.peer_battery.filter(|_| self.connected(now))
+    }
+
+    /// What the other half says about the lighting pattern, while it is
+    /// connected.
+    pub fn peer_pattern(&self, now: Millis) -> Option<PatternState> {
+        self.peer_pattern.filter(|_| self.connected(now))
     }
 
     /// The typing half's active layers and lock keys.
@@ -499,6 +542,7 @@ impl Split {
         let mut about = None;
         let mut clock = None;
         let mut battery = None;
+        let mut pattern = None;
         let mut post = Post::default();
         let mut moved: heapless::Vec<Motion, 8> = heapless::Vec::new();
         self.listen(now, link, |message| match message {
@@ -517,7 +561,11 @@ impl Split {
                 let _ = moved.push(motion);
             }
             Message::Battery(level) => battery = Some(level),
+            Message::Pattern(state) => pattern = Some(state),
         });
+        if pattern.is_some() {
+            self.peer_pattern = pattern;
+        }
         if battery.is_some() {
             self.peer_battery = battery;
         }
@@ -542,6 +590,7 @@ impl Split {
             self.heard_state = false;
             self.peer = None;
             self.peer_battery = None;
+            self.peer_pattern = None;
             self.peer_buttons = 0;
             self.apply([0; BITMAP], &mut on_remote);
         } else {
@@ -586,6 +635,17 @@ impl Split {
             (payload[4], payload[5]) = own.shows;
             send(link, TYPE_CLOCK, &payload);
             self.sent_shows = own.shows;
+        }
+        if about_due || self.sent_pattern != Some(own.pattern) {
+            let state = own.pattern;
+            let mut payload = [0u8; 14];
+            payload[0] = state.generation;
+            payload[1..5].copy_from_slice(&state.digest.to_le_bytes());
+            payload[5] = if state.playing.is_some() { FLAG_PLAYING } else { 0 };
+            payload[6..10].copy_from_slice(&state.playing.unwrap_or(0).to_le_bytes());
+            payload[10..14].copy_from_slice(&state.holds.to_le_bytes());
+            send(link, TYPE_PATTERN, &payload);
+            self.sent_pattern = Some(state);
         }
         if about_due {
             let about = own.about;

@@ -1,4 +1,4 @@
-enum Request: GetInfo Reboot GetHardware SetHardware GetLayerCount SetLayerCount GetActions SetActions GetHoldTapProfiles SetHoldTapProfile GetCombos SetCombos GetMacro SetMacro GetMeta SetMeta GetLayout SetLayout GetSplitStatus Save FactoryReset WatchKeys StartProbe StopProbe HoldLow GetLighting SetLighting IdentifyLed GetLayerColors SetLayerColors GetMacroName SetMacroName GetLetterRows SetLetterRows ResolveSplit SplitAgreed GetMoreWiring SetMoreWiring GetComboOptions SetComboOptions GetDoubles SetDoubles GetIndicators SetIndicators GetLayersWith SetLayersWith GetScan SetScan Peer GetPointing SetPointing HostScroll GetKeyParts SetKeyParts WatchLog GetPower GetBattery SetPower GetLightPower SetLightPower GetIndicatorLevels SetIndicatorLevels FindSensors GetPointers SetPointers
+enum Request: GetInfo Reboot GetHardware SetHardware GetLayerCount SetLayerCount GetActions SetActions GetHoldTapProfiles SetHoldTapProfile GetCombos SetCombos GetMacro SetMacro GetMeta SetMeta GetLayout SetLayout GetSplitStatus Save FactoryReset WatchKeys StartProbe StopProbe HoldLow GetLighting SetLighting IdentifyLed GetLayerColors SetLayerColors GetMacroName SetMacroName GetLetterRows SetLetterRows ResolveSplit SplitAgreed GetMoreWiring SetMoreWiring GetComboOptions SetComboOptions GetDoubles SetDoubles GetIndicators SetIndicators GetLayersWith SetLayersWith GetScan SetScan Peer GetPointing SetPointing HostScroll GetKeyParts SetKeyParts WatchLog GetPower GetBattery SetPower GetLightPower SetLightPower GetIndicatorLevels SetIndicatorLevels FindSensors GetPointers SetPointers LoadLightingPattern PlayLightingPattern StopLightingPattern
 enum Response: Ok Error Info Hardware LayerCount Actions HoldTapProfiles Combos Macro Meta Layout SplitStatus Lighting LayerColors MacroName LetterRows MoreWiring ComboOptions Doubles Indicators LayersWith Scan Pointing KeyParts Power Battery LightPower IndicatorLevels Sensors Pointers
 enum Error: Malformed OutOfRange UnusablePin ReservedPin DuplicatePin TooManyKeys Full Unsupported Storage NotConnected
 enum Event: Key Probe Resolved Layers Peer Scroll Log
@@ -16,6 +16,9 @@ enum SplitSync: Unknown Same Behind Ahead Conflict
 enum Contact: Ground Supply Link
 struct LightingConfig: pin order limit leds keys underglow
 struct LightZone: effect hue sat val speed
+struct LightingPattern: repeats fade_ms steps
+struct LightingPatternStep: color ms zone
+enum LightingPatternZone: All Keys Underglow
 struct Led: key x y
 enum ColorOrder: Grb Rgb
 enum Effect: Off Solid Breathing Rainbow Reactive Ripple

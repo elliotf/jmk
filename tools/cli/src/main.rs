@@ -52,6 +52,9 @@ use jmk_proto::{
     Event,
     HardwareConfig,
     Info,
+    LightingPattern,
+    LightingPatternStep,
+    LightingPatternZone,
     MatrixConfig,
     Pin,
     Pointer,
@@ -80,6 +83,12 @@ usage: jmk [--device <chip id>] <command>
   add-trackpad <sda> <scl> [scroll]
                                 add a Cirque trackpad; with scroll it turns the wheel
   remove-pointer <number>       take out a trackball or trackpad, by its number in pointers
+  pattern [-m <ms>] <pattern>   play a blink(1) pattern on the lights of both halves,
+                                not saved: repeats,#rrggbb,seconds,led,... with repeats
+                                0 for until `pattern off`, led 0 all, 1 keys, 2
+                                underglow; -m is the fade into each colour (300)
+  pattern play                  play the pattern given last again
+  pattern off                   end the pattern
   save                          write the configuration to flash
   factory-reset                 erase the saved configuration
   reboot                        restart the firmware
@@ -249,6 +258,17 @@ fn run(device: Option<&str>, args: &[&str]) -> Result<()> {
             pointers.push(pad).map_err(|_| "the keyboard holds no more trackballs and trackpads")?;
             keyboard.ok(Request::SetPointers(pointers))
         }
+        ["pattern", "off"] => open()?.ok(Request::StopLightingPattern),
+        ["pattern", "play"] => open()?.ok(Request::PlayLightingPattern),
+        ["pattern", pattern] => {
+            let pattern = blink1_pattern(pattern, 300)?;
+            play_pattern(open()?, pattern)
+        }
+        ["pattern", "-m", fade, pattern] => {
+            let fade = fade.parse().map_err(|_| format!("bad fade {fade}: milliseconds, up to 65535"))?;
+            let pattern = blink1_pattern(pattern, fade)?;
+            play_pattern(open()?, pattern)
+        }
         ["remove-pointer", number] => {
             let number: usize = number.parse().map_err(|_| format!("bad number {number}"))?;
             let mut keyboard = open()?;
@@ -296,6 +316,57 @@ fn pin_list<const N: usize>(text: &str) -> Result<PinVec<Pin, N>> {
         pins.push(pin).map_err(|_| format!("more than {N} pins"))?;
     }
     Ok(pins)
+}
+
+fn play_pattern(mut keyboard: Keyboard, pattern: LightingPattern) -> Result<()> {
+    keyboard.ok(Request::LoadLightingPattern(pattern))?;
+    keyboard.ok(Request::PlayLightingPattern)
+}
+
+/// A blink(1) pattern string as blink1-tool reads it: the repeats (0 for
+/// over and over), then a colour, seconds and LED for each step, all
+/// separated by commas, e.g. `3,#ff0000,0.2,0,#000000,0.2,0`. LED 0 is all
+/// the lights, 1 the keys' and 2 the underglow, as blink(1)'s top and bottom.
+/// Each step fades into its colour over `fade_ms`.
+fn blink1_pattern(text: &str, fade_ms: u16) -> Result<LightingPattern> {
+    let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut parts = text.split(',');
+    let repeats = parts.next().unwrap_or_default();
+    let repeats = match repeats.strip_prefix("0x") {
+        Some(hex) => u8::from_str_radix(hex, 16).ok(),
+        None => repeats.parse().ok(),
+    }
+    .ok_or_else(|| format!("bad repeats {repeats}: 0 to 255"))?;
+    let parts: Vec<&str> = parts.collect();
+    if parts.is_empty() || !parts.len().is_multiple_of(3) {
+        return Err("a pattern is repeats, then a colour, seconds and LED for each step".into());
+    }
+    let mut steps = jmk_proto::Vec::new();
+    for step in parts.chunks(3) {
+        let [color, seconds, led] = [step[0], step[1], step[2]];
+        let hex = color.strip_prefix('#').unwrap_or(color);
+        let channel = |at: usize| hex.get(at..at + 2).and_then(|byte| u8::from_str_radix(byte, 16).ok());
+        let color = match (hex.len(), channel(0), channel(2), channel(4)) {
+            (6, Some(r), Some(g), Some(b)) => [r, g, b],
+            _ => return Err(format!("bad colour {color}: #rrggbb")),
+        };
+        let ms = seconds
+            .parse::<f64>()
+            .ok()
+            .map(|seconds| (seconds * 1000.0 + 0.5).floor())
+            .filter(|ms| (0.0..=u16::MAX as f64).contains(ms))
+            .ok_or_else(|| format!("bad time {seconds}: seconds, up to 65"))? as u16;
+        let zone = match led {
+            "0" => LightingPatternZone::All,
+            "1" => LightingPatternZone::Keys,
+            "2" => LightingPatternZone::Underglow,
+            _ => return Err(format!("bad LED {led}: 0 (all), 1 (keys) or 2 (underglow)")),
+        };
+        steps
+            .push(LightingPatternStep { color, ms, zone })
+            .map_err(|_| format!("more than {} steps", jmk_proto::MAX_PATTERN_STEPS))?;
+    }
+    Ok(LightingPattern { repeats, fade_ms, steps })
 }
 
 fn seconds(rest: &[&str]) -> Result<Duration> {
@@ -751,6 +822,46 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_blink1_pattern_reads_as_blink1_tool_reads_it() {
+        // From blink1-tool's own help: purple and green, ten times.
+        let flash = blink1_pattern("10,#ff00ff,0.1,0,#00ff00,0.1,0", 300).unwrap();
+        assert_eq!((flash.repeats, flash.fade_ms), (10, 300));
+        let step = |color, ms, zone| LightingPatternStep { color, ms, zone };
+        assert_eq!(
+            flash.steps[..],
+            [step([0xff, 0, 0xff], 100, LightingPatternZone::All), step([0, 0xff, 0], 100, LightingPatternZone::All)]
+        );
+        // Spaces, a colour without #, the top and bottom LED, and forever.
+        let both = blink1_pattern("0, ff0000, 2.01, 1, #0000FF, 0.25, 2", 0).unwrap();
+        assert_eq!(both.repeats, 0);
+        assert_eq!(
+            both.steps[..],
+            [
+                step([0xff, 0, 0], 2010, LightingPatternZone::Keys),
+                step([0, 0, 0xff], 250, LightingPatternZone::Underglow)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pattern_the_keyboard_cannot_play_is_refused_plainly() {
+        for (bad, says) in [
+            ("3", "a pattern is"),
+            ("3,#ff0000,0.1", "a pattern is"),
+            ("300,#ff0000,0.1,0", "bad repeats"),
+            ("1,red,0.1,0", "bad colour"),
+            ("1,#ff00,0.1,0", "bad colour"),
+            ("1,#ff0000,soon,0", "bad time"),
+            ("1,#ff0000,70,0", "bad time"),
+            ("1,#ff0000,0.1,3", "bad LED"),
+            (&format!("1{}", ",#ff0000,0.1,0".repeat(17)), "more than 16 steps"),
+        ] {
+            let error = blink1_pattern(bad, 0).unwrap_err();
+            assert!(error.starts_with(says), "{bad}: {error}");
+        }
     }
 
     #[test]

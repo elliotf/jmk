@@ -11,6 +11,8 @@ use jmk_proto::{
     Led,
     LightZone,
     LightingConfig,
+    LightingPattern,
+    LightingPatternZone,
     Pin,
     Shows,
     LAYER_HUES,
@@ -41,6 +43,104 @@ const POWER_LINGER_MS: Millis = 3000;
 /// How long a chain needs after its power came on before it takes colours.
 const POWER_SETTLE_MS: Millis = 120;
 
+/// A [`LightingPattern`] and when it started, on the clock both halves of
+/// a split go by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PlayingPattern {
+    pub pattern: LightingPattern,
+    pub started: Millis,
+}
+
+/// What one zone of lights shows under a pattern: a fade from `from` to
+/// `to`, begun at `began` (in the time of one round of the steps). Without
+/// `from`, from what the lights showed without the pattern.
+#[derive(Clone, Copy)]
+struct Fade {
+    from: Option<[u8; 3]>,
+    to: [u8; 3],
+    began: Millis,
+}
+
+impl Fade {
+    /// How far along the fade is at `at`, out of 255.
+    fn progress(&self, at: Millis, fade_ms: u16) -> u8 {
+        match fade_ms {
+            0 => 255,
+            ms => ((at.saturating_sub(self.began)) * 255 / ms as Millis).min(255) as u8,
+        }
+    }
+
+    /// The colour at `at`, over the lights' own `under`.
+    fn color(&self, at: Millis, fade_ms: u16, under: [u8; 3]) -> [u8; 3] {
+        blend(self.from.unwrap_or(under), self.to, self.progress(at, fade_ms))
+    }
+}
+
+/// The keys' and the underglow's fades, in that order.
+type Zones = [Option<Fade>; 2];
+
+impl PlayingPattern {
+    /// How long one round of the steps takes.
+    fn round(&self) -> Millis {
+        self.pattern.steps.iter().map(|step| step.ms as Millis).sum()
+    }
+
+    /// The zones at `clock`, or nothing once the pattern is over.
+    fn zones(&self, clock: Millis) -> Option<(Zones, Millis)> {
+        let round = self.round().max(1);
+        let elapsed = clock.saturating_sub(self.started);
+        let rounds = elapsed / round;
+        if self.pattern.repeats != 0 && rounds >= self.pattern.repeats as Millis {
+            return None;
+        }
+        // A later round fades on from where the one before ended. A fade
+        // still on its way from the lights' own picture counts as done.
+        let start = if rounds == 0 || clock < self.started {
+            [None; 2]
+        } else {
+            self.walk([None; 2], round).map(|fade| {
+                fade.map(|fade| {
+                    let to = self.settled(&fade, round);
+                    Fade { from: Some(to), to, began: 0 }
+                })
+            })
+        };
+        let at = if clock < self.started { 0 } else { elapsed % round };
+        Some((if clock < self.started { start } else { self.walk(start, at) }, at))
+    }
+
+    /// The zones `at` into a round that started with `zones`.
+    fn walk(&self, mut zones: Zones, at: Millis) -> Zones {
+        let mut began = 0;
+        for step in &self.pattern.steps {
+            if began > at {
+                break;
+            }
+            let indexes: &[usize] = match step.zone {
+                LightingPatternZone::All => &[0, 1],
+                LightingPatternZone::Keys => &[0],
+                LightingPatternZone::Underglow => &[1],
+            };
+            for &index in indexes {
+                let from = zones[index].map(|fade| self.settled(&fade, began));
+                zones[index] = Some(Fade { from, to: step.color, began });
+            }
+            began += step.ms as Millis;
+        }
+        zones
+    }
+
+    /// The colour a fade has reached at `at`, where one fixed colour is
+    /// needed to fade on from. One that started from the lights' own
+    /// picture is taken as having arrived.
+    fn settled(&self, fade: &Fade, at: Millis) -> [u8; 3] {
+        match fade.from {
+            Some(from) => blend(from, fade.to, fade.progress(at, self.pattern.fade_ms)),
+            None => fade.to,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Ripple {
     x: u8,
@@ -66,6 +166,7 @@ pub(crate) struct Lights {
     next_frame: Millis,
     last_sent: Option<Millis>,
     identify: Option<u8>,
+    pattern: Option<PlayingPattern>,
     /// Whether the plain light is on, once it was set.
     plain: Option<bool>,
     /// The chain's power: when it came on, and when the lights last showed
@@ -87,6 +188,7 @@ impl Lights {
             next_frame: 0,
             last_sent: None,
             identify: None,
+            pattern: None,
             plain: None,
             powered: None,
             lit_at: None,
@@ -98,6 +200,11 @@ impl Lights {
     pub fn identify(&mut self, led: Option<u8>) {
         self.identify = led;
         self.changed();
+    }
+
+    /// Show this over the lights from now on, or nothing over them.
+    pub fn set_pattern(&mut self, pattern: Option<PlayingPattern>) {
+        self.pattern = pattern;
     }
 
     /// Send the next picture even if it looks the same.
@@ -189,6 +296,10 @@ impl Lights {
             self.power_off(power, pins);
             return;
         }
+        let over = self.pattern.as_ref().map(|pattern| (pattern.zones(clock), pattern.pattern.fade_ms));
+        if let Some((None, _)) = over {
+            self.pattern = None;
+        }
         let count = config.leds.len();
         let mut different = false;
         for (index, led) in config.leds.iter().enumerate() {
@@ -197,10 +308,20 @@ impl Lights {
                 Some(shown) if shown as usize == index => [IDENTIFY; 3],
                 Some(_) => [0; 3],
                 None => {
-                    let rgb = match shown(index) {
-                        Some(rgb) => rgb,
-                        None if zone.effect == Effect::Ripple => ripple_color(zone, led, &self.ripples, config, now),
-                        None => color(zone, led, self.heat[index], clock),
+                    // An indicator showing its state, such as the layer, is
+                    // above a pattern; the pattern is above the effects.
+                    let effect = || match zone.effect {
+                        Effect::Ripple => ripple_color(zone, led, &self.ripples, config, now),
+                        _ => color(zone, led, self.heat[index], clock),
+                    };
+                    let place = (led.key == Led::UNDERGLOW) as usize;
+                    let rgb = match (shown(index), over) {
+                        (Some(rgb), _) => rgb,
+                        (None, Some((Some((zones, at)), fade_ms))) => {
+                            let own = effect();
+                            zones[place].map_or(own, |fade| fade.color(at, fade_ms, own))
+                        }
+                        (None, _) => effect(),
                     };
                     scale(rgb, config.limit)
                 }
@@ -419,6 +540,12 @@ fn sine(degrees: i32) -> i32 {
     let low = TABLE[step as usize];
     let high = TABLE[(step as usize + 1).min(15)];
     sign * (low + (high - low) * rest / 6)
+}
+
+/// `progress` out of 255 of the way from `from` to `to`.
+fn blend(from: [u8; 3], to: [u8; 3], progress: u8) -> [u8; 3] {
+    let part = |a: u8, b: u8| (a as i32 + (b as i32 - a as i32) * progress as i32 / 255) as u8;
+    [part(from[0], to[0]), part(from[1], to[1]), part(from[2], to[2])]
 }
 
 fn scale(rgb: [u8; 3], limit: u8) -> [u8; 3] {

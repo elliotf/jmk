@@ -36,8 +36,9 @@ use serde::{
 /// 25 [`Shows::TopLayer`], [`Request::SetIndicatorLevels`] and 16 indicators;
 /// 26 [`Request::FindSensors`]; 27 a list of pointers,
 /// [`Request::SetPointers`], which retired [`Request::GetPointing`] and
-/// [`Request::SetPointing`].
-pub const PROTOCOL_VERSION: u16 = 27;
+/// [`Request::SetPointing`]; 28 lighting patterns,
+/// [`Request::LoadLightingPattern`].
+pub const PROTOCOL_VERSION: u16 = 28;
 
 /// Hosts a keyboard with a radio stays paired with, one per profile; see
 /// [`jmk_core::Wireless`].
@@ -573,6 +574,47 @@ impl Default for LightingConfig {
     }
 }
 
+/// Steps a [`LightingPattern`] has at most.
+pub const MAX_PATTERN_STEPS: usize = 16;
+
+/// A picture over the lights for a while, such as a notification: a list of
+/// colours, each shown for a time, played once or more. It is the pattern of
+/// a blink(1) notification light: `jmk pattern` takes blink(1) pattern
+/// strings. Each step fades its lights from what they show to its colour
+/// over `fade_ms`; a step shorter than that cuts the fade short. Lights no
+/// step has reached yet show what they did, and all of them do again once
+/// the pattern ends.
+///
+/// It is not part of the configuration: it is never saved, does not count as
+/// a change, and a restart ends it. Both halves of a split show it, in step.
+/// The brightness limit of [`LightingConfig::limit`] holds for it too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LightingPattern {
+    /// How often the steps play; 0 for over and over until it is ended.
+    pub repeats: u8,
+    pub fade_ms: u16,
+    /// At least one, lasting more than 0 ms together.
+    pub steps: Vec<LightingPatternStep, MAX_PATTERN_STEPS>,
+}
+
+/// One step of a [`LightingPattern`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LightingPatternStep {
+    /// Red, green, blue.
+    pub color: [u8; 3],
+    /// How long until the next step.
+    pub ms: u16,
+    pub zone: LightingPatternZone,
+}
+
+/// Which lights an [`LightingPatternStep`] colours: blink(1)'s LED 0, 1 and 2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LightingPatternZone {
+    All,
+    Keys,
+    Underglow,
+}
+
 /// A state of the keyboard that a light can show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Shows {
@@ -1003,6 +1045,13 @@ pub enum Request {
     /// free like those of the wiring; I2C devices may share two pins, at
     /// different addresses.
     SetPointers(Vec<Pointer, MAX_POINTERS>),
+    /// Hold this pattern, on both halves of a split, to play with
+    /// [`Request::PlayLightingPattern`]; one playing stops. Not saved.
+    LoadLightingPattern(LightingPattern),
+    /// Play the pattern loaded, from the start, over the lights of both
+    /// halves together.
+    PlayLightingPattern,
+    StopLightingPattern,
 }
 
 /// How long one [`Request::HostScroll`] lasts.
