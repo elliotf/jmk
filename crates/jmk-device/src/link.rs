@@ -61,10 +61,15 @@ const TIMEOUT_MS: Millis = 300;
 const SETTLE_MS: Millis = 200;
 
 const TYPE_STATE: u8 = 1;
+/// Bit 0 of the state message's first byte: a computer listens to the
+/// sender.
+const FLAG_LISTENING: u8 = 0b1;
 /// The mouse buttons a sensor can hold (left, right, middle), as sent in
-/// bits 1 to 3 of the state message's first byte (bit 0 says whether a
-/// computer listens).
+/// bits 1 to 3 of the state message's first byte.
 const SENSOR_BUTTONS: u8 = 0b111;
+/// Bit 4 of the state message's first byte: the sender's computer is asleep.
+/// Firmware from before it ignores the bit.
+const FLAG_ASLEEP: u8 = 0b1_0000;
 const TYPE_TAP: u8 = 2;
 const TYPE_ABOUT: u8 = 4;
 const TYPE_FETCH: u8 = 5;
@@ -100,12 +105,27 @@ pub(crate) struct Chunk {
     pub data: [u8; CHUNK],
 }
 
+/// What a half's computer is doing, in the order that decides which of two
+/// connected halves types: the higher one, and the first half when both are
+/// the same.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HostState {
+    /// No computer.
+    #[default]
+    Away,
+    /// A computer that has put the bus to sleep: the half it is plugged into
+    /// goes on typing, so that a key on either half can wake it.
+    Asleep,
+    /// A computer that listens.
+    Listening,
+}
+
 pub(crate) enum Message {
-    /// Whether a computer listens to the sender, the mouse buttons its
-    /// sensor holds, its number of positions and one bit per position, set
-    /// if pressed.
+    /// What the sender's computer is doing, the mouse buttons its sensor
+    /// holds, its number of positions and one bit per position, set if
+    /// pressed.
     State {
-        host: bool,
+        host: HostState,
         buttons: u8,
         positions: u8,
         pressed: [u8; BITMAP],
@@ -221,7 +241,14 @@ impl Parser {
                 let mut pressed = [0; BITMAP];
                 pressed[..bits.len()].copy_from_slice(bits);
                 let buttons = (flags >> 1) & SENSOR_BUTTONS;
-                Some(Message::State { host: flags & 1 != 0, buttons, positions: *positions, pressed })
+                let host = if flags & FLAG_LISTENING != 0 {
+                    HostState::Listening
+                } else if flags & FLAG_ASLEEP != 0 {
+                    HostState::Asleep
+                } else {
+                    HostState::Away
+                };
+                Some(Message::State { host, buttons, positions: *positions, pressed })
             }
             (TYPE_TAP, [pos]) => Some(Message::Tap(*pos)),
             (TYPE_ABOUT, about) if about.len() == 21 => {
@@ -303,8 +330,8 @@ pub(crate) enum Remote {
 /// What this half tells the other about itself.
 #[derive(Clone, Copy)]
 pub(crate) struct Own {
-    /// A computer is listening to this half.
-    pub host: bool,
+    /// What this half's computer is doing.
+    pub host: HostState,
     /// This is the first half, which types when both could.
     pub first: bool,
     pub positions: usize,
@@ -340,7 +367,7 @@ pub(crate) struct Split {
     /// The other half's keys as far as they were passed on to the keymap.
     remote: [u8; BITMAP],
     remote_positions: u8,
-    peer_host: bool,
+    peer_host: HostState,
     /// The other half has said whether a computer listens to it.
     heard_state: bool,
     /// When this half started exchanging messages.
@@ -350,7 +377,7 @@ pub(crate) struct Split {
     last_heard: Option<Millis>,
     last_sent: Option<Millis>,
     last_about: Option<Millis>,
-    sent_host: bool,
+    sent_host: HostState,
     sent_about: Option<Side>,
     dirty: bool,
     /// How far the typing half's clock is ahead of this one's.
@@ -379,7 +406,7 @@ impl Split {
             peer_buttons: 0,
             remote: [0; BITMAP],
             remote_positions: 0,
-            peer_host: false,
+            peer_host: HostState::Away,
             heard_state: false,
             since: None,
             peer_uid: [0; 8],
@@ -387,7 +414,7 @@ impl Split {
             last_heard: None,
             last_sent: None,
             last_about: None,
-            sent_host: false,
+            sent_host: HostState::Away,
             sent_about: None,
             dirty: false,
             ahead: 0,
@@ -470,17 +497,18 @@ impl Split {
     }
 
     /// Whether this half does the typing. A half on its own always does.
-    /// Of two that hear each other it is the one a computer listens to,
-    /// and the first half if that does not decide it, so that two halves
-    /// plugged into the same computer never both type.
-    pub fn leading(&self, now: Millis, host: bool, first: bool) -> bool {
+    /// Of two that hear each other it is the one a computer listens to, or
+    /// while none does, the one whose computer sleeps; the first half if
+    /// that does not decide it, so that two halves plugged into the same
+    /// computer never both type.
+    pub fn leading(&self, now: Millis, host: HostState, first: bool) -> bool {
         if !self.connected(now) || !self.heard_state {
             // Fresh from a start the other half may be there and simply not
             // heard yet: typing now could type its keys a second time.
             return self.since.is_some_and(|at| now - at >= SETTLE_MS);
         }
         if host != self.peer_host {
-            host
+            host > self.peer_host
         } else {
             first
         }
@@ -586,7 +614,7 @@ impl Split {
         if was_connected && !self.connected(now) {
             // The other half went away: let go of everything it held.
             self.last_heard = None;
-            self.peer_host = false;
+            self.peer_host = HostState::Away;
             self.heard_state = false;
             self.peer = None;
             self.peer_battery = None;
@@ -620,7 +648,12 @@ impl Split {
         if self.dirty || own.host != self.sent_host || self.last_sent.is_none_or(|at| now - at >= RESEND_MS) {
             let bytes = own.positions.div_ceil(8).min(BITMAP);
             let mut payload = [0u8; 2 + BITMAP];
-            payload[0] = own.host as u8 | (self.buttons & SENSOR_BUTTONS) << 1;
+            let host = match own.host {
+                HostState::Listening => FLAG_LISTENING,
+                HostState::Asleep => FLAG_ASLEEP,
+                HostState::Away => 0,
+            };
+            payload[0] = host | (self.buttons & SENSOR_BUTTONS) << 1;
             payload[1] = own.positions as u8;
             payload[2..2 + bytes].copy_from_slice(&self.local[..bytes]);
             send(link, TYPE_STATE, &payload[..2 + bytes]);

@@ -974,6 +974,31 @@ fn whichever_half_has_the_computer_types_for_both() {
 }
 
 #[test]
+fn while_the_computer_sleeps_the_half_plugged_into_it_types_so_either_half_can_wake_it() {
+    let (mut left, mut right) = split_pair();
+    // Only the right half is plugged into the computer.
+    left.kb.set_usb(false);
+    run_both(&mut left, &mut right, 120);
+    assert!(split_status(&mut right).leading);
+
+    // The computer sleeps. The first half has no computer at all, so the
+    // right half keeps typing, and a key on the left half reaches the
+    // computer through it: on a real bus that report wakes the computer.
+    right.kb.set_computer_asleep(true);
+    run_both(&mut left, &mut right, 120);
+    assert!(split_status(&mut right).leading, "the half with the sleeping computer types");
+    assert!(!split_status(&mut left).leading);
+    left.kb.set_key(0, true);
+    run_both(&mut left, &mut right, 10);
+    assert_eq!(right.out(), ["00:04"]);
+
+    // Awake again, nothing changes: it still types.
+    right.kb.set_computer_asleep(false);
+    run_both(&mut left, &mut right, 120);
+    assert!(split_status(&mut right).leading);
+}
+
+#[test]
 fn without_the_cable_each_half_types_its_own_keys() {
     let (mut left, mut right) = split_pair();
     run_both(&mut left, &mut right, 10);

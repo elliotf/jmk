@@ -18,6 +18,7 @@ use jmk_core::{
 };
 use jmk_device::{
     Device,
+    HostState,
     Link,
     Pins,
     WakePlan,
@@ -55,14 +56,14 @@ pub struct Sleep {
 }
 
 /// What differs from chip to chip around the main loop.
-pub struct Chip<W: FnMut(), H: Fn() -> bool> {
+pub struct Chip<W: FnMut(), H: Fn() -> HostState> {
     /// Called on every pass, so a watchdog started by the port resets the
     /// chip if the loop stops and a hang never needs a hand on the board.
     /// Saving to flash blocks one pass for a few hundred milliseconds; the
     /// timeout must allow for that.
     pub feed_watchdog: W,
-    /// Whether a computer is listening right now; of two connected halves
-    /// the one with a computer types.
+    /// What the computer is doing right now; of two connected halves the
+    /// one with a computer types, also while it sleeps.
     pub host: H,
     /// Restart; true for the bootloader.
     pub reboot: fn(bool) -> !,
@@ -80,7 +81,7 @@ pub async fn run<P: Pins, F: NorFlash>(
     mut link: impl Link,
     config: &ConfigQueues,
     wiring: &Wiring,
-    chip: Chip<impl FnMut(), impl Fn() -> bool>,
+    chip: Chip<impl FnMut(), impl Fn() -> HostState>,
 ) -> ! {
     let Chip { mut feed_watchdog, host, reboot, sleep } = chip;
     let send = |message: &DeviceMessage| {

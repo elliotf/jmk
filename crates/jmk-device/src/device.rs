@@ -38,6 +38,7 @@ use crate::lights::{
     Lights,
 };
 use crate::link::{
+    HostState,
     Link,
     Motion,
     Own,
@@ -124,8 +125,8 @@ pub struct Device<'a, P, F> {
     scanner: Scanner,
     lights: Lights,
     split: Split,
-    /// A computer is listening to this board (see [`Device::set_host`]).
-    host: bool,
+    /// What this board's computer is doing (see [`Device::set_host`]).
+    host: HostState,
     /// The lock keys as the computer last reported them.
     locks: u8,
     /// This half typed on the last pass; see [`Split::leading`].
@@ -223,7 +224,7 @@ impl<'a, P: Pins, F: NorFlash> Device<'a, P, F> {
             scanner,
             lights: Lights::new(),
             split: Split::new(),
-            host: true,
+            host: HostState::Listening,
             locks: 0,
             leading,
             digest: Some(stored_digest),
@@ -335,12 +336,13 @@ impl<'a, P: Pins, F: NorFlash> Device<'a, P, F> {
         self.found = found;
     }
 
-    /// Tell the device whether a computer is listening to it, e.g. whether
-    /// USB is configured. Of two connected halves the one with a computer
-    /// types for both. Assumed true until the port says otherwise.
-    pub fn set_host(&mut self, present: bool) {
-        self.host = present;
-        if !present {
+    /// Tell the device what its computer is doing, e.g. whether USB is
+    /// configured and whether the computer has put it to sleep. Of two
+    /// connected halves the one with a computer types for both, also while
+    /// that computer sleeps. Assumed listening until the port says otherwise.
+    pub fn set_host(&mut self, host: HostState) {
+        self.host = host;
+        if host != HostState::Listening {
             // Nobody is there to scroll for the balls any more.
             self.host_scroll = None;
         }
@@ -479,10 +481,10 @@ impl<'a, P: Pins, F: NorFlash> Device<'a, P, F> {
                     let about = Side {
                         // Without a computer nobody can save what is unsaved
                         // here: this half counts with what it has in flash.
-                        digest: if host { now_digest } else { stored_digest },
+                        digest: if host == HostState::Listening { now_digest } else { stored_digest },
                         base: config.base,
                         revision: config.revision,
-                        clean: !host || now_digest == stored_digest,
+                        clean: host != HostState::Listening || now_digest == stored_digest,
                         force,
                     };
                     let two_wires = matches!(hardware.split.link(), Some(jmk_proto::LinkConfig::Uart { .. }));
@@ -658,7 +660,8 @@ impl<'a, P: Pins, F: NorFlash> Device<'a, P, F> {
         // A half that no computer listens to counts with what it has saved.
         // Changes made on it and never saved give way once the other half
         // needs the saved keymap or brings a newer one.
-        let (digest, clean) = if self.host { (live, saved) } else { (self.stored_digest, true) };
+        let (digest, clean) =
+            if self.host == HostState::Listening { (live, saved) } else { (self.stored_digest, true) };
         if let Some((wanted, offset)) = post.fetch {
             if !saved && clean && wanted == digest {
                 self.engine.reset(out);

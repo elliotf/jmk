@@ -9,6 +9,7 @@ use jmk_device::{
     Board,
     Config,
     Device,
+    HostState,
     Storage,
     STORAGE_SIZE,
 };
@@ -119,6 +120,8 @@ pub struct VirtualKeyboard {
     in_bootloader: bool,
     /// The USB cable to the computer is plugged in.
     usb: bool,
+    /// The computer it is plugged into has put the bus to sleep.
+    asleep: bool,
     /// Quadrature phase of each encoder, 0..4.
     encoder_phase: Vec<u8>,
     /// On a radio link: the part this board takes as the other end sees it,
@@ -146,6 +149,7 @@ impl VirtualKeyboard {
             host: HostLog::default(),
             in_bootloader: false,
             usb: true,
+            asleep: false,
             encoder_phase,
             radio_part: None,
             radio_change: None,
@@ -190,6 +194,22 @@ impl VirtualKeyboard {
     /// of a half powered through the cable from the other half).
     pub fn set_usb(&mut self, plugged: bool) {
         self.usb = plugged;
+    }
+
+    /// Put the computer this keyboard is plugged into to sleep, or wake it.
+    /// Reports still reach it while it sleeps: on a real bus the first one
+    /// wakes it.
+    pub fn set_computer_asleep(&mut self, asleep: bool) {
+        self.asleep = asleep;
+    }
+
+    /// What this keyboard's computer is doing, as the port tells the device.
+    fn host(usb: bool, asleep: bool) -> HostState {
+        match (usb, asleep) {
+            (false, _) => HostState::Away,
+            (true, true) => HostState::Asleep,
+            (true, false) => HostState::Listening,
+        }
     }
 
     /// Feed raw bytes into this half's end of the cable.
@@ -266,8 +286,8 @@ impl VirtualKeyboard {
             if self.in_bootloader {
                 continue;
             }
-            let Self { device, host, to_host, link, now, usb, radio_part, radio_change, .. } = self;
-            device.set_host(*usb);
+            let Self { device, host, to_host, link, now, usb, asleep, radio_part, radio_change, .. } = self;
+            device.set_host(Self::host(*usb, *asleep));
             if let Some(link) = link.as_ref().filter(|link| link.is_radio()) {
                 let wanted = match device.hardware().split.link() {
                     Some(LinkConfig::Ble { main }) => Some(main),
@@ -346,7 +366,7 @@ impl VirtualKeyboard {
         self.in_bootloader = false;
         self.assembler = Assembler::new();
         self.device = boot(&self.pins, &self.flash, self.uid);
-        self.device.set_host(self.usb);
+        self.device.set_host(Self::host(self.usb, self.asleep));
         self.follow_light_pin();
     }
 

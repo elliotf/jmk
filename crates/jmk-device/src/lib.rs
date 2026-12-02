@@ -26,7 +26,10 @@ pub use device::{
     Board,
     Device,
 };
-pub use link::Link;
+pub use link::{
+    HostState,
+    Link,
+};
 pub use pins::{
     Pins,
     Pull,

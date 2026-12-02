@@ -111,7 +111,7 @@ async fn main(_spawner: Spawner) {
         &wiring,
         jmk_embassy::run::Chip {
             feed_watchdog: || watchdog.feed(WATCHDOG_TIMEOUT),
-            host: jmk_embassy::usb::listening,
+            host: jmk_embassy::usb::host,
             reboot,
             // Powered over USB: no reason to switch off.
             sleep: None,
